@@ -344,20 +344,22 @@ def write_obstable(df_merged, output_dir, units_map):
             synop_cols = [row[1] for row in conn.execute("PRAGMA table_info(SYNOP);")]
             # ---- define which columns are metadata and should NOT be listed in SYNOP_params ----
             skip_cols = {"SID", "valid_dttm", "lat", "lon", "elev", "year_obs"}
-            # ---- find which parameter names are already present to avoid duplicates ----
-            existing_params = {row[0] for row in conn.execute("SELECT parameter FROM SYNOP_params;")}
-            # ---- prepare rows for insertion: only column names in SYNOP that are not metadata and not already present ----
-            rows_to_insert = []
-            for col in synop_cols:
-                if col in skip_cols or col in existing_params:
-                    continue
-                unit = units_map.get(col, "")
-                rows_to_insert.append((col, 0.0, unit))
-            # ---- insert missing parameter rows ----
-            if rows_to_insert:
+            # ---- upsert parameter rows: insert new ones, and fill in units for rows that
+            #      exist with an empty unit (e.g. created by an earlier run without units).
+            #      An existing non-empty unit is never overwritten by an empty one. ----
+            rows_to_upsert = [
+                (col, 0.0, units_map.get(col, ""))
+                for col in synop_cols if col not in skip_cols
+            ]
+            if rows_to_upsert:
                 conn.executemany(
-                    "INSERT INTO SYNOP_params (parameter, accum_hours, units) VALUES (?, ?, ?);",
-                    rows_to_insert
+                    """
+                    INSERT INTO SYNOP_params (parameter, accum_hours, units)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(parameter) DO UPDATE SET units = excluded.units
+                    WHERE excluded.units IS NOT NULL AND excluded.units != ''
+                    """,
+                    rows_to_upsert
                 )
                 conn.commit()
 
@@ -1724,6 +1726,22 @@ df_merged = df_merged.sort_values("valid_dttm").reset_index(drop=True)
 df_merged = _compute_canopy_storage(df_merged, station_info, units_map)
 df_merged=enforce_seb_closure(df_merged,closure_type)
 
+# Units for variables derived in this script (not present in the YAML 'units' blocks).
+# A non-empty unit given explicitly in the YAML always wins.
+# NOTE: S_q is W/m2 only if Qcan is in kg/kg.
+derived_units = {
+    "Rn": "W/m2", "AE": "W/m2",
+    "H_uncor": "W/m2", "LE_uncor": "W/m2",
+    "S_can": "W/m2", "S_T": "W/m2", "S_veg": "W/m2", "S_q": "W/m2",
+    "BR_used": "1",
+    "rhoa": "kg/m3",
+}
+for _k, _v in derived_units.items():
+    if not units_map.get(_k):      # missing, None or empty string -> use default
+        units_map[_k] = _v
+print("Units of derived variables:",
+      {k: units_map.get(k) for k in derived_units if k in df_merged.columns})
+
 
 # In[ ]:
 
@@ -1752,102 +1770,8 @@ output_dir = (
 )
 os.makedirs(output_dir, exist_ok=True)
 
-#--- 2️⃣ Loop over years ---
-for year, df_year in df_to_write.groupby("year_obs"):
-    output_file = os.path.join(output_dir, f"OBSTABLE_{year}.sqlite")
-
-    with sqlite3.connect(output_file) as conn:
-        incoming_cols = list(df_year.columns)
-
-# --- 1️⃣ Build CREATE TABLE statement with correct types ---
-        col_defs = []
-        for c in incoming_cols:
-            if c == "valid_dttm":
-                col_defs.append(f'"{c}" INTEGER')
-            elif c == "SID":
-                col_defs.append(f'"{c}" DOUBLE')                
-            else:
-                col_defs.append(f'"{c}" REAL')
-
-        conn.execute(f"""
-            CREATE TABLE IF NOT EXISTS SYNOP (
-                {", ".join(col_defs)},
-                UNIQUE("valid_dttm","SID")
-            );
-        """)
-
-# --- 2️⃣ Detect existing columns ---
-        existing_cols = [row[1] for row in conn.execute("PRAGMA table_info(SYNOP);")]
-
-# --- 3️⃣ Add new columns as REAL (except SID, which should already exist) ---
-        for col in incoming_cols:
-            if col not in existing_cols:
-                if col in ("SID", "valid_dttm"):
-                    conn.execute(f'ALTER TABLE SYNOP ADD COLUMN "{col}" INTEGER;')
-                else:
-                    conn.execute(f'ALTER TABLE SYNOP ADD COLUMN "{col}" REAL;')
-
-# --- 4️⃣ Refresh column list ---
-        existing_cols = [row[1] for row in conn.execute("PRAGMA table_info(SYNOP);")]
-
-# --- 5️⃣ Fill any missing columns in df ---
-        for col in existing_cols:
-            if col not in df_year.columns:
-                df_year[col] = None
-
-# --- 6️⃣ Enforce integer type for SID before writing ---
-        if "SID" in df_year.columns:
-            df_year["SID"] = pd.to_numeric(df_year["SID"], errors="coerce").astype("Int64")
-
-        df_year = df_year[existing_cols]
-# --- 7️⃣ Write to temporary table ---
-        df_year.to_sql("SYNOP_tmp", conn, if_exists="replace", index=False)
-# --- 8️⃣ Merge logic ---
-        conn.execute("""
-            DELETE FROM SYNOP
-            WHERE (valid_dttm, SID) IN (
-                SELECT valid_dttm, SID FROM SYNOP_tmp
-            );
-        """)
-
-        col_names = ", ".join([f'"{c}"' for c in existing_cols])
-        conn.execute(f"""
-            INSERT INTO SYNOP ({col_names})
-            SELECT {col_names} FROM SYNOP_tmp;
-         """)
-
-        conn.execute("DROP TABLE SYNOP_tmp")
-# ---- create SYNOP_params if missing ----
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS SYNOP_params (
-                parameter VARCHAR PRIMARY KEY,
-                accum_hours REAL,
-                units VARCHAR
-            );
-        """)
-
-# ---- get SYNOP columns from the actual table schema ----
-        synop_cols = [row[1] for row in conn.execute("PRAGMA table_info(SYNOP);")]
-# ---- define which columns are metadata and should NOT be listed in SYNOP_params ----
-        skip_cols = {"SID", "valid_dttm", "lat", "lon", "elev", "year_obs"}
-# ---- find which parameter names are already present to avoid duplicates ----
-        existing_params = {row[0] for row in conn.execute("SELECT parameter FROM SYNOP_params;")}
-# ---- prepare rows for insertion: only column names in SYNOP that are not metadata and not already present ----
-        rows_to_insert = []
-        for col in synop_cols:
-            if col in skip_cols or col in existing_params:
-                continue
-            unit = units_map.get(col, "")
-            rows_to_insert.append((col, 0.0, unit))
-# ---- insert missing parameter rows ----
-        if rows_to_insert:
-            conn.executemany(
-                "INSERT INTO SYNOP_params (parameter, accum_hours, units) VALUES (?, ?, ?);",
-                rows_to_insert
-            )
-            conn.commit()
-
-        print(f"✅ Year {year} data merged into {output_file}")
+#--- 2️⃣ Write per-year OBSTABLEs (same routine as for initialization data) ---
+write_obstable(df_merged, output_dir, units_map)
 print("✅ Flux downloader completed successfully!")
 
 
@@ -2262,6 +2186,7 @@ else:
 
 
 # In[ ]:
+
 
 
 

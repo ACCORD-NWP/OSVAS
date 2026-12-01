@@ -90,6 +90,10 @@ def parse_args():
                              "'bilin', the default) or 'nearest' (alias 'np'). Overridden by "
                              "\"_interpolation\" in the param file, which in turn is overridden "
                              "by a per-variable \"method\" entry.")
+    parser.add_argument("--flux_time_shift", type=int, default=1800,
+                        help="Seconds added to the flux time axis ('time_f', mid-point of the averaging "
+                             "interval) so fluxes are valid at the end of their interval, on the same "
+                             "timestamps as the state variables on 'time'. Default 1800; 0 disables it.")
     return parser.parse_args()
 
 def load_station_info(station_list_path):
@@ -422,6 +426,17 @@ def compute_dt_seconds(times):
     return diffs[0]
 
 
+# Time axes a variable can live on. 'time_f' is the flux axis of column (SCM-style)
+# output, e.g. ARPEGE Cabauw files, where fluxes are means over the interval.
+TIME_DIMS = ("time", "time_f")
+# Fill values that are not always declared as _FillValue (e.g. q_soil = -999)
+FILL_VALUES = (-9999.0, -999.0)
+
+
+def _is_time_indexed(ds, name):
+    return any(d in TIME_DIMS for d in ds.variables[name].dimensions)
+
+
 def _detect_latlon_vars(ds):
     """Find the lat/lon coordinate variables in a dataset, tolerating the
     naming/shape conventions seen across different model outputs:
@@ -437,6 +452,10 @@ def _detect_latlon_vars(ds):
         ("Latitude", "Longitude"),
     ):
         if lat_name in ds.variables and lon_name in ds.variables:
+            # lat(time)/lon(time) describe a point/column file (one position per
+            # time step), not a grid to interpolate from.
+            if _is_time_indexed(ds, lat_name) or _is_time_indexed(ds, lon_name):
+                continue
             return lat_name, lon_name
     return None, None
 
@@ -444,54 +463,62 @@ def _detect_latlon_vars(ds):
 def extract_variable_series(ds, var_name, preserve_grid=False):
     """Read the full time series of a raw NetCDF variable.
 
-    If `preserve_grid` is False (original behaviour), collapse all non-time
-    dimensions to index 0 and return a 1D time array. If `preserve_grid` is
-    True and the variable has spatial dimensions (e.g. time,y,x), return the
-    full array with shape (time, ...).
+    If `preserve_grid` is False, collapse all non-time dimensions to index 0 and
+    return a 1D time array. If `preserve_grid` is True and the variable has
+    spatial dimensions (e.g. time,y,x), return the full array (time, ...).
+
+    The time axis can be 'time' (state variables) or 'time_f' (fluxes); the one
+    used is returned so the caller can pick the matching time vector.
 
     Some SURFEX-style 2D fields are stored as a grid with a singleton global
-    `time` variable, while the variable itself is only `(y, x)` (or similar) and
-    does not repeat the `time` dimension. In that case we treat it as a single
-    time slot and keep the spatial grid with a leading singleton time axis.
-    Returns (values, units).
+    `time` variable, while the variable itself has no time dimension. In that case
+    it is treated as a single time slot on 'time'.
+    Fill values (_FillValue, >=1e20, -9999, -999) are replaced by NaN.
+    Returns (values, units, time_dim).
     """
     var = ds.variables[var_name]
     var_dims = var.dimensions
 
-    if "time" in var_dims:
-        time_dim_index = var_dims.index("time")
+    def _read(slicing):
+        raw = var[slicing]
+        return np.ma.filled(np.ma.asarray(raw, dtype=np.float32), np.nan)
+
+    time_dim = next((d for d in TIME_DIMS if d in var_dims), None)
+
+    if time_dim is not None:
+        time_dim_index = var_dims.index(time_dim)
         if preserve_grid and len(var_dims) > 1:
-            slicing = tuple(slice(None) for _ in range(len(var_dims)))
-            values = np.array(var[slicing], dtype=np.float32)
+            values = _read(tuple(slice(None) for _ in var_dims))
         else:
             slicing = [slice(None) if i == time_dim_index else 0 for i in range(len(var_dims))]
-            values = np.array(var[tuple(slicing)], dtype=np.float32)
+            values = _read(tuple(slicing))
     elif "time" in ds.variables and ds.variables["time"].size == 1:
-        # SURFEX 2D field with a singleton time axis: value is valid for the
-        # one time slot held in the global time variable, but the field itself
-        # is stored without a time dimension.
-        values = np.array(var[:], dtype=np.float32)
+        time_dim = "time"
+        values = _read(slice(None))
         if preserve_grid:
             values = values[np.newaxis, ...]
         else:
             values = values.reshape(-1)
     else:
-        raise ValueError(f"variable '{var_name}' has no usable 'time' dimension")
+        raise ValueError(f"variable '{var_name}' has no usable time dimension (looked for {TIME_DIMS})")
 
-    values[values >= 1e20] = np.nan  # normalise _FillValue to NaN
+    values[np.abs(values) >= 1e20] = np.nan  # normalise _FillValue to NaN
+    for fv in FILL_VALUES:
+        values[values == fv] = np.nan
 
     units = getattr(var, "units", "-")
-    return values, units
+    return values, units, time_dim
 
 
-def resolve_component(name, ds, values_cache, units_cache, preserve_grid=False):
+def resolve_component(name, ds, values_cache, units_cache, dim_cache, preserve_grid=False):
     """Resolve one of the 'inputs' of a derived variable. It can be either:
       - the generic output name of a variable already processed earlier in
         param_dict.json (looked up in values_cache), or
       - the name of a variable as it appears in the NetCDF file.
+    Returns (values, units, time_dim).
     """
     if name in values_cache:
-        return values_cache[name], units_cache.get(name, "-")
+        return values_cache[name], units_cache.get(name, "-"), dim_cache.get(name, "time")
     if name in ds.variables:
         return extract_variable_series(ds, name, preserve_grid=preserve_grid)
     raise KeyError(
@@ -500,7 +527,7 @@ def resolve_component(name, ds, values_cache, units_cache, preserve_grid=False):
     )
 
 
-def evaluate_derived(spec, ds, values_cache, units_cache, preserve_grid=False):
+def evaluate_derived(spec, ds, values_cache, units_cache, dim_cache, preserve_grid=False):
     """Compute a derived variable defined as:
         {
           "type": "derived",
@@ -513,6 +540,8 @@ def evaluate_derived(spec, ds, values_cache, units_cache, preserve_grid=False):
                                      # constants and SAFE_FUNCTIONS
           "units": "..."            # units to store for the result (free text)
         }
+    All inputs must be on the same time axis ('time' or 'time_f').
+    Returns (result, units, time_dim).
     """
     inputs = spec["inputs"]
     expression = spec["expression"]
@@ -522,13 +551,18 @@ def evaluate_derived(spec, ds, values_cache, units_cache, preserve_grid=False):
     namespace = dict(SAFE_FUNCTIONS)
     namespace.update(constants)
 
+    dims = set()
     for name in inputs:
-        values, _ = resolve_component(name, ds, values_cache, units_cache, preserve_grid=preserve_grid)
+        values, _, dim = resolve_component(name, ds, values_cache, units_cache, dim_cache,
+                                           preserve_grid=preserve_grid)
         namespace[name] = values
+        dims.add(dim)
+    if len(dims) != 1:
+        raise ValueError(f"inputs {inputs} are on different time axes {sorted(dims)}")
 
     result = eval(expression, {"__builtins__": {}}, namespace)
     result = np.asarray(result, dtype=np.float32)
-    return result, units
+    return result, units, dims.pop()
 
 
 def write_station_rows(station_rows, output_name, units, experiment_name, output_base, common_fctable):
@@ -568,7 +602,7 @@ def write_station_rows(station_rows, output_name, units, experiment_name, output
 
     for SID, z, lat, lon, values, times in station_rows:
         for i, val in enumerate(values):
-            if val is None or (isinstance(val, float) and np.isnan(val)):
+            if val is None or (isinstance(val, (float, np.floating)) and np.isnan(val)):  # float32 is not a python float
                 continue
 
             valid_dt = times[i]
@@ -634,24 +668,34 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
             print(f"⚠️ Skipping {ncfile}: no 'time' variable found")
             return
 
-        time_var = ds.variables["time"]
-        times = netCDF4.num2date(time_var[:], time_var.units, only_use_cftime_datetimes=False)
+        # One list of UTC datetimes per available time axis ('time', 'time_f').
+        # 'time_f' is the mid-point of the flux averaging interval; it is moved
+        # to the interval end (+flux_time_shift s) so fluxes land on the same
+        # timestamps as the state variables.
+        flux_time_shift = getattr(args, "flux_time_shift", 1800) if args is not None else 1800
+        times_by_dim = {}
+        for tname in TIME_DIMS:
+            if tname not in ds.variables:
+                continue
+            tvar = ds.variables[tname]
+            tt = netCDF4.num2date(tvar[:], tvar.units, only_use_cftime_datetimes=False)
+            tt = [t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t for t in tt]
+            if tname == "time_f" and flux_time_shift:
+                tt = [t + timedelta(seconds=flux_time_shift) for t in tt]
+            times_by_dim[tname] = tt
 
-        # Ensure all times are treated as UTC (avoid local-time shift)
-        if times[0].tzinfo is None:
-            times = [t.replace(tzinfo=timezone.utc) for t in times]
-
-        # Derived once per file, from the file's own time coordinate — used
-        # to convert any precipitation-named flux variable (kg/m2/s) into an
-        # accumulated depth (kg/m2) before writing. None if this file only
-        # has a single timestep (e.g. a per-hour an_*.nc grid file).
-        dt_seconds_file = compute_dt_seconds(times)
+        # Derived once per file and per time axis, from the file's own time
+        # coordinates — used to convert any precipitation-named flux variable
+        # (kg/m2/s) into an accumulated depth (kg/m2) before writing. None if
+        # that axis only has a single timestep.
+        dt_by_dim = {k: compute_dt_seconds(v) for k, v in times_by_dim.items()}
 
         # Cache of already-processed variables for this file, keyed by their
         # generic output name, so that derived variables defined further down
         # in param_dict.json can reuse them as inputs.
         values_cache = {}
         units_cache = {}
+        dim_cache = {}
 
         # Only variables actually referenced as an "input" by some derived
         # spec anywhere in param_dict.json need to stay in values_cache for
@@ -723,7 +767,7 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
                     output_name = key
                     var_name = None
                     print(f"processing derived variable {output_name} = {spec.get('expression')}")
-                    values, units = evaluate_derived(spec, ds, values_cache, units_cache, preserve_grid=preserve_grid)
+                    values, units, time_dim = evaluate_derived(spec, ds, values_cache, units_cache, dim_cache, preserve_grid=preserve_grid)
                 else:
                     # Original behaviour: direct passthrough mapping
                     # {netcdf_name: output_name}
@@ -732,19 +776,24 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
                     if var_name not in ds.variables:
                         continue
                     print(f"processing {var_name} as {output_name}")
-                    values, units = extract_variable_series(ds, var_name, preserve_grid=preserve_grid)
+                    values, units, time_dim = extract_variable_series(ds, var_name, preserve_grid=preserve_grid)
 
                 # Precipitation-named flux variables (kg/m2/s) get converted
                 # to an accumulated depth (kg/m2) here, before anything else
                 # sees them — so values_cache, interpolation, and the FCTABLE
                 # write all consistently use the converted depth.
+                if time_dim not in times_by_dim:
+                    raise KeyError(f"time axis '{time_dim}' not found as a variable in the file")
+                times = times_by_dim[time_dim]
+
                 values, units = maybe_convert_precip_flux(
-                    values, units, dt_seconds_file, var_name, output_name
+                    values, units, dt_by_dim.get(time_dim), var_name, output_name
                 )
 
                 if output_name in needed_as_input:
                     values_cache[output_name] = values
                     units_cache[output_name] = units
+                    dim_cache[output_name] = time_dim
 
                 # Accumulation-type variables (precipitation, etc.) have no
                 # meaningful value at the very first timestep of a forecast
