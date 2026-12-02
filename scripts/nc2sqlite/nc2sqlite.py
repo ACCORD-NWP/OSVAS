@@ -94,6 +94,16 @@ def parse_args():
                         help="Seconds added to the flux time axis ('time_f', mid-point of the averaging "
                              "interval) so fluxes are valid at the end of their interval, on the same "
                              "timestamps as the state variables on 'time'. Default 1800; 0 disables it.")
+    parser.add_argument("--single_cycle", action="store_true", default=False,
+                        help="Treat each file as ONE forecast cycle anchored at midnight of its first "
+                             "timestep (lead times can exceed 24 h). Default: one cycle per day "
+                             "(fcst_dttm = valid time truncated to the day, lead 0-23 h), as in NWP cycling.")
+    parser.add_argument("--keep_hours", type=float, default=0,
+                        help="Keep only the first N hours of each file, counted from its first timestep "
+                             "(valid time < t0 + N h). Use for forecast-run files that are longer than the "
+                             "cycle you want and overlap each other (e.g. daily 79 h ARPEGE runs: "
+                             "--keep_hours 24), otherwise the same (cycle, lead) is written once per "
+                             "overlapping file. Default 0 = keep everything.")
     return parser.parse_args()
 
 def load_station_info(station_list_path):
@@ -442,6 +452,8 @@ def _detect_latlon_vars(ds):
     naming/shape conventions seen across different model outputs:
       - 2D grid style: 'latitude'/'longitude' with shape (y, x)   [an_*.nc]
       - flattened SURFEX FORCING style: 'LAT'/'LON' with shape (Number_of_points,)
+    Coordinates that are indexed by time, or that hold a single point, are NOT
+    treated as a grid (point/column files are handled with -st).
     Returns (lat_name, lon_name) or (None, None) if neither pattern matches.
     Works for either 1D (flattened point cloud) or 2D (meshgrid) coordinates —
     interpolation doesn't care which, since points get raveled either way."""
@@ -455,6 +467,11 @@ def _detect_latlon_vars(ds):
             # lat(time)/lon(time) describe a point/column file (one position per
             # time step), not a grid to interpolate from.
             if _is_time_indexed(ds, lat_name) or _is_time_indexed(ds, lon_name):
+                continue
+            # A single-element lat/lon (e.g. a one-point SURFEX run, dims (1,) or
+            # (1,1)) is a point-extracted file, not a grid: there is nothing to
+            # interpolate, so it must go through the single-station (-st) path.
+            if ds.variables[lat_name].size <= 1 or ds.variables[lon_name].size <= 1:
                 continue
             return lat_name, lon_name
     return None, None
@@ -565,101 +582,108 @@ def evaluate_derived(spec, ds, values_cache, units_cache, dim_cache, preserve_gr
     return result, units, dims.pop()
 
 
-def write_station_rows(station_rows, output_name, units, experiment_name, output_base, common_fctable):
+def write_station_rows(station_rows, output_name, units, experiment_name, output_base, common_fctable,
+                       single_cycle=False, valid_before=None):
     """Write multiple station/value series into the required monthly FCTABLEs.
 
     Each item in `station_rows` is a tuple:
         (SID, z, lat, lon, values, times)
     The values/times arrays are for a single station across the available time
-    steps. All rows for a given month/file are inserted into a single SQLite
-    connection to avoid reopening the same output file for every station.
+    steps. One SQLite connection is kept open per output month, so rows for
+    many stations are inserted without reopening the same file.
 
-    The forecast cycle (fcst_dttm) is anchored ONCE per call, at midnight of
-    the *earliest* timestep across all rows — not re-derived per individual
-    row. One call here always corresponds to one NetCDF file's worth of data
-    for one variable, i.e. one forecast cycle, so every timestep in it (even
-    ones that fall on a later calendar day, e.g. hour 24+ of a 48-hour SURFEX
-    FORCING file) is a lead time of that SAME cycle rather than being treated
-    as the start of a new one. Truncating each row's own valid time to
-    midnight (the old behaviour) silently split a single forecast run into a
-    separate fcst_dttm per calendar day it crossed."""
+    Forecast cycles (fcst_dttm) mimic NWP cycling, one cycle per day:
+      - default: each row's cycle is its valid time truncated to 00 UTC of that
+        day and lead_time is the hour of the day (0-23), so every cycle is at
+        most +24 h long, even when a file spans several days. The monthly file
+        is chosen from the cycle date.
+      - single_cycle=True (--single_cycle): the cycle is anchored ONCE per call,
+        at midnight of the earliest timestep, and later timesteps are lead times
+        (> 24 h) of that same cycle. Meant for files that are one long forecast
+        run (e.g. 48 h SURFEX FORCING files).
+    valid_before (tz-aware datetime or None): rows with valid time >= valid_before
+    are dropped (see --keep_hours).
+    """
     if not station_rows:
         return
 
-    all_times = [t for *_, times in station_rows for t in times]
-    if not all_times:
-        return
-    anchor_dt = min(all_times)
-    if anchor_dt.tzinfo is None:
-        anchor_dt = anchor_dt.replace(tzinfo=timezone.utc)
-    fcst_dt = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day, tzinfo=timezone.utc)
-    fcst_time = int(fcst_dt.timestamp())
+    fixed_fcst_dt = None
+    if single_cycle:
+        all_times = [t for *_, times in station_rows for t in times]
+        if not all_times:
+            return
+        anchor_dt = min(all_times)
+        if anchor_dt.tzinfo is None:
+            anchor_dt = anchor_dt.replace(tzinfo=timezone.utc)
+        fixed_fcst_dt = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day, tzinfo=timezone.utc)
 
-    conn = None
-    cursor = None
-    current_month = None
-    out_path = None
+    conns = {}   # (year, month) -> (connection, cursor, out_path)
+    try:
+        for SID, z, lat, lon, values, times in station_rows:
+            for i, val in enumerate(values):
+                if val is None or (isinstance(val, (float, np.floating)) and np.isnan(val)):  # float32 is not a python float
+                    continue
 
-    for SID, z, lat, lon, values, times in station_rows:
-        for i, val in enumerate(values):
-            if val is None or (isinstance(val, (float, np.floating)) and np.isnan(val)):  # float32 is not a python float
-                continue
+                valid_dt = times[i]
+                if valid_dt.tzinfo is None:
+                    valid_dt = valid_dt.replace(tzinfo=timezone.utc)
+                if valid_before is not None and valid_dt >= valid_before:
+                    continue
+                valid_time = int(valid_dt.timestamp())
 
-            valid_dt = times[i]
-            if valid_dt.tzinfo is None:
-                valid_dt = valid_dt.replace(tzinfo=timezone.utc)
-            valid_time = int(valid_dt.timestamp())
-
-            lead_time = (valid_dt - fcst_dt).total_seconds() / 3600.0
-
-            month_key = (fcst_dt.year, fcst_dt.month)
-            if current_month != month_key:
-                if conn:
-                    conn.commit()
-                    conn.close()
-                    print(f"Wrote FCTABLE in {out_path}")
-                current_month = month_key
-
-                year, month = fcst_dt.year, fcst_dt.month
-                if common_fctable:
-                    osvas_root = Path(output_base).parent.parent.parent
-                    out_dir = osvas_root / "sqlites" / "FCTABLES" / "common_fctables" / experiment_name / f"{year:04d}" / f"{month:02d}"
+                if fixed_fcst_dt is not None:
+                    fcst_dt = fixed_fcst_dt
                 else:
-                    out_dir = Path(output_base) / experiment_name / f"{year:04d}" / f"{month:02d}"
-                out_dir.mkdir(parents=True, exist_ok=True)
-                out_path = out_dir / f"FCTABLE_{output_name}_{year:04d}{month:02d}_00.sqlite"
+                    # Cycle = valid time truncated to the day (UTC-aware)
+                    fcst_dt = datetime(valid_dt.year, valid_dt.month, valid_dt.day, tzinfo=timezone.utc)
+                fcst_time = int(fcst_dt.timestamp())
+                lead_time = (valid_dt - fcst_dt).total_seconds() / 3600.0
 
-                conn = sqlite3.connect(out_path)
-                create_fc_table(conn, output_name, experiment_name)
-                cursor = conn.cursor()
+                month_key = (fcst_dt.year, fcst_dt.month)
+                if month_key not in conns:
+                    year, month = month_key
+                    if common_fctable:
+                        osvas_root = Path(output_base).parent.parent.parent
+                        out_dir = osvas_root / "sqlites" / "FCTABLES" / "common_fctables" / experiment_name / f"{year:04d}" / f"{month:02d}"
+                    else:
+                        out_dir = Path(output_base) / experiment_name / f"{year:04d}" / f"{month:02d}"
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    out_path = out_dir / f"FCTABLE_{output_name}_{year:04d}{month:02d}_00.sqlite"
 
-            cursor.execute(f"""
-                INSERT INTO FC VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                fcst_time,
-                lead_time,
-                z,
-                SID,
-                lat,
-                lon,
-                valid_time,
-                output_name,
-                units,
-                float(val)
-            ))
+                    conn = sqlite3.connect(out_path)
+                    create_fc_table(conn, output_name, experiment_name)
+                    conns[month_key] = (conn, conn.cursor(), out_path)
 
-    if conn:
-        conn.commit()
-        conn.close()
-        print(f"Wrote FCTABLE in {out_path}")
+                conns[month_key][1].execute("""
+                    INSERT INTO FC VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    fcst_time,
+                    lead_time,
+                    z,
+                    SID,
+                    lat,
+                    lon,
+                    valid_time,
+                    output_name,
+                    units,
+                    float(val)
+                ))
+    finally:
+        for conn, _, out_path in conns.values():
+            conn.commit()
+            conn.close()
+            print(f"Wrote FCTABLE in {out_path}")
 
 
 def write_variable_to_sqlite(values, times, output_name, units, SID, z, lat, lon,
-                              experiment_name, output_base, common_fctable):
+                              experiment_name, output_base, common_fctable, single_cycle=False,
+                              valid_before=None):
     """Write a (values, times) time series to monthly FCTABLE sqlite files,
     following the same directory/naming/splitting logic as the original
     script."""
-    write_station_rows([(SID, z, lat, lon, values, times)], output_name, units, experiment_name, output_base, common_fctable)
+    write_station_rows([(SID, z, lat, lon, values, times)], output_name, units, experiment_name,
+                       output_base, common_fctable, single_cycle=single_cycle,
+                       valid_before=valid_before)
 
 
 def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, output_base, common_fctable=False, station_info=None, args=None):
@@ -673,6 +697,8 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
         # to the interval end (+flux_time_shift s) so fluxes land on the same
         # timestamps as the state variables.
         flux_time_shift = getattr(args, "flux_time_shift", 1800) if args is not None else 1800
+        single_cycle = bool(getattr(args, "single_cycle", False)) if args is not None else False
+        keep_hours = float(getattr(args, "keep_hours", 0) or 0) if args is not None else 0.0
         times_by_dim = {}
         for tname in TIME_DIMS:
             if tname not in ds.variables:
@@ -689,6 +715,11 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
         # (kg/m2/s) into an accumulated depth (kg/m2) before writing. None if
         # that axis only has a single timestep.
         dt_by_dim = {k: compute_dt_seconds(v) for k, v in times_by_dim.items()}
+
+        # --keep_hours: only the first N hours of the file (from its first 'time' step)
+        valid_before = None
+        if keep_hours > 0 and times_by_dim.get("time"):
+            valid_before = times_by_dim["time"][0] + timedelta(hours=keep_hours)
 
         # Cache of already-processed variables for this file, keyed by their
         # generic output name, so that derived variables defined further down
@@ -795,6 +826,15 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
                     units_cache[output_name] = units
                     dim_cache[output_name] = time_dim
 
+                # Nothing valid to write (every value is NaN / fill value, e.g. SURFEX
+                # XUNDEF=1e20 for diagnostics that were not computed in the run):
+                # say so instead of silently producing no FCTABLE.
+                if isinstance(values, np.ndarray) and not np.isfinite(values).any():
+                    src = f" (from '{var_name}')" if var_name else " (derived)"
+                    print(f"⚠️ {output_name}{src} has no valid values in {ncfile} "
+                          f"(all missing/fill) — nothing written")
+                    continue
+
                 # Accumulation-type variables (precipitation, etc.) have no
                 # meaningful value at the very first timestep of a forecast
                 # cycle — there's no prior timestep for it to accumulate
@@ -843,7 +883,8 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
                         if station_rows:
                             write_station_rows(
                                 station_rows, output_name, units,
-                                experiment_name, output_base, common_fctable
+                                experiment_name, output_base, common_fctable,
+                                single_cycle=single_cycle, valid_before=valid_before
                             )
                     except Exception as e:
                         print(f"⚠️ Grid interpolation failed for {output_name} in {ncfile}: {e}")
@@ -858,7 +899,8 @@ def process_netcdf_file(ncfile, param_dict, SID, z, lat, lon, experiment_name, o
                         )
                     write_variable_to_sqlite(
                         write_values, write_times, output_name, units,
-                        SID, z, lat, lon, experiment_name, output_base, common_fctable
+                        SID, z, lat, lon, experiment_name, output_base, common_fctable,
+                        single_cycle=single_cycle, valid_before=valid_before
                     )
 
             except Exception as e:
