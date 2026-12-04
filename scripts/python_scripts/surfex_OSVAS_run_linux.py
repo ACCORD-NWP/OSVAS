@@ -375,6 +375,7 @@ for station_name in stations_to_process:
             ]
             if common_fctable:
                 cmd.insert(-1, '--common_fctable')
+            print(cmd)
             subprocess.run(cmd, cwd=f"{os.environ['OSVAS']}/scripts/nc2sqlite/", check=True)
     else:
         print("⏩ Skipping Step 4: Extract model SQLITEs")

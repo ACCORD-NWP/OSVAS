@@ -1,44 +1,37 @@
 diff --git a/visualization/fn_plot_aux_scores.R b/visualization/fn_plot_aux_scores.R
-index 7ae694f..b2c3d4e 100644
+index 9126393..9c504f9 100644
 --- a/visualization/fn_plot_aux_scores.R
 +++ b/visualization/fn_plot_aux_scores.R
-@@ -16,6 +16,7 @@
-                                     png_projname = NA_character_,
-                                     plot_num_cases = TRUE,
-                                     cmap = "Set2",
-+                                    custom_colors = NULL,
-                                     compare_mbr000 = TRUE,
-                                     mbr_plots = FALSE,
-                                     rolling_verif = FALSE,
-@@ -28,7 +29,8 @@
+@@ -26,10 +26,12 @@ fn_plot_aux_scores <- function(fcst_input,
+                                     use_parallel = FALSE,
+                                     clim_name = NULL,
                                      clim_in_plots = FALSE,
+-                                    lt_to_use = seq(3,48,3),
++                                    lt_to_use = seq(1,48,1),
                                      vc = NA_character_,
                                      fsd = NA_character_,
 -                                    fed = NA_character_){
 +                                    fed = NA_character_,
-+                                    month = NULL){
++                                    month = NULL,
++                                    custom_colors = NULL){
    
    #=================================================#
    # INITIAL CHECKS 
-@@ -155,7 +157,7 @@
-   # USER INTERACTION
-   #=================================================#
-   
--  lt_to_use   <- seq(3,48,3) # What lead_times to use (hours)?
-+  lt_to_use   <- seq(1,48,1) # What lead_times to use (hours)?
-   if (!is.null(attr(fcst_input,"lt_unit"))){
-     if (attr(fcst_input,"lt_unit") != "h") {
-       stop("Lead time generalisation required - raise an issue!")
-@@ -247,7 +249,7 @@
-   fig_dpi     <- 200
- 
+@@ -255,7 +257,12 @@ fn_plot_aux_scores <- function(fcst_input,
    # Define the colour scheme used in line plots 
--  mcolors     <- fn_gen_model_colors(models_vec,cmap,withobs = TRUE)
-+  mcolors     <- fn_gen_model_colors(models_vec,cmap,withobs = TRUE, custom_colors = custom_colors)
-   
-   # Line stylces
-   line_styles <- c("solid","dashed","dotted","dotdash")
-@@ -316,7 +318,8 @@
+   # If cmap is a named list, then it comes from a mc_file. If not, then
+   # use the standard (old) method
+-  if (is.null(names(cmap))) {
++  if (!is.null(custom_colors)) {
++    mcolors <- fn_gen_model_colors(models_vec,
++                                   cmap,
++                                   withobs = TRUE,
++                                   custom_colors = custom_colors)
++  } else if (is.null(names(cmap))) {
+     mcolors     <- fn_gen_model_colors(models_vec,cmap,withobs = TRUE)
+   } else {
+     mcolors     <- fn_populate_model_colors(models_vec,cmap,withobs = TRUE)
+@@ -328,21 +335,44 @@ fn_plot_aux_scores <- function(fcst_input,
                          "plot_num_cases"    = plot_num_cases,
                          "fig_dpi"           = fig_dpi,
                          "png_projname"      = png_projname,
@@ -48,39 +41,39 @@ index 7ae694f..b2c3d4e 100644
    
    #=================================================#
    # COMPUTE VARIOUS AUX SCORES
-@@ -324,12 +327,37 @@
+   #=================================================#
    
    fcst_all <- fcst
-   p_list <- list()
--  
-+
-+  # Derive available months from the forecast data
+-  p_list   <- list()
 +  if (!("valid_month" %in% names(fcst_all))) {
 +    fcst_all <- harpCore::expand_date(fcst_all, valid_dttm)
 +  }
 +  months_avail <- sort(unique(sprintf("%02d", fcst_all[["valid_month"]])))
-+  # Always run "All" first, then individual months
 +  months_to_run <- c("All", months_avail)
-+  # If caller passed a specific month, restrict to that
 +  if (!is.null(month)) {
-+    months_to_run <- unique(c("All", as.character(month)))
++    selected_month <- as.character(month)
++    if (!identical(selected_month, "All")) {
++      selected_month <- sprintf("%02d", as.integer(selected_month))
++    }
++    months_to_run <- unique(c("All", selected_month))
 +  }
 +
-+  # Outer loop over months (All = full period, others = per-month subsets)
+   nfa_data <- NULL
+   
+-  # Add a loop over leadtime combinations
+-  for (jj in seq(1,length(lt_to_use_list))) {
 +  for (mm in months_to_run) {
-+
 +    if (mm == "All") {
 +      fcst_mm <- fcst_all
 +    } else {
 +      fcst_mm <- dplyr::filter(fcst_all, sprintf("%02d", valid_month) == mm)
 +    }
 +    if (nrow(fcst_mm) == 0) next
-+
-+    # Update month in fxoption_list so fn_save_png encodes it in the filename
 +    fxoption_list[["month"]] <- mm
++    p_list <- list()
 +
-   # Add a loop over leadtime combinations
-   for (jj in seq(1,length(lt_to_use_list))) {
++    # Add a loop over leadtime combinations
++    for (jj in seq(1,length(lt_to_use_list))) {
      
    lt_jj     <- lt_to_use_list[[jj]]
 -  fcst      <- dplyr::filter(fcst_all,lead_time %in% lt_jj)
@@ -88,17 +81,38 @@ index 7ae694f..b2c3d4e 100644
    leadtimes <- sort(unique(fcst[["lead_time"]]))
    if (length(leadtimes) > 1) {
      lt_used <- paste0(leadtimes[1],"_",leadtimes[length(leadtimes)])
-@@ -538,9 +566,11 @@
+@@ -434,10 +464,12 @@ fn_plot_aux_scores <- function(fcst_input,
+                         vc = vc)
+             nfa[["fcst_cycle"]] <- cycle
+             nfa[[station_group_var]] <- station 
+-            if (is.null(nfa_data)) {
+-              nfa_data <- nfa
+-            } else {
+-              nfa_data <- dplyr::bind_rows(nfa_data,nfa)
++            if (mm == "All") {
++              if (is.null(nfa_data)) {
++                nfa_data <- nfa
++              } else {
++                nfa_data <- dplyr::bind_rows(nfa_data,nfa)
++              }
+             }
+             
+             # Reset
+@@ -557,11 +589,12 @@ fn_plot_aux_scores <- function(fcst_input,
+     
    } # cycle
    
-   } # Loop over leadtime lists
+-  } # Loop over leadtime lists
 -  
+-  if (use_parallel) {
+-    fn_plot_parallel(p_list,fxoption_list)
+-  }
++    } # Loop over leadtime lists
 +
++    if (use_parallel) {
++      fn_plot_parallel(p_list,fxoption_list)
++    }
 +  } # Loop over months
-+
-   if (use_parallel) {
-     fn_plot_parallel(p_list,fxoption_list)
-   }
--  
-+
- } # End of function
+   
+   out_list <- list()
+   if (!is.null(nfa_data)) {

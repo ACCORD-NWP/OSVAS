@@ -198,14 +198,14 @@ def retrieve_data(endpoint, start_date, end_date, api_key, target_height=None):
         end_slice = end_date
     return ds_values.sel(time=slice(start_slice, end_slice))
 
-    
+
 #def rh2ah(RH,p,T):
 #   '''conversion relative humidity to absolute humidity (kg Water per m^3 Air)'''
 #   mixr=meteo.humidity.rh2mixr(RH, p,T)
 #   sh=meteo.humidity.mixr2sh(mixr)
 #   return  sh*meteo.air.rhov(T,p)
 
-        
+
 def create_lockfile(Forcing_path):
     lockfile = os.path.join(Forcing_path, ".lockfile")
     if os.path.exists(lockfile):
@@ -394,7 +394,7 @@ def write_forcing_ascii(Forcing_vars, Forcing_path, Station_forcing, run_start, 
         if os.path.exists(lockfile):
             raise FileExistsError(f"Error: A lockfile exists in {Forcing_path}. Delete the lockfile before re-running.")
         create_lockfile(Forcing_path)
-    
+
     try:
         run_start_cmp = pd.Timestamp(run_start).tz_localize(None) if pd.Timestamp(run_start).tzinfo is not None else pd.Timestamp(run_start)
         run_end_cmp   = pd.Timestamp(run_end).tz_localize(None)   if pd.Timestamp(run_end).tzinfo is not None   else pd.Timestamp(run_end)
@@ -449,7 +449,7 @@ def write_forcing_ascii(Forcing_vars, Forcing_path, Station_forcing, run_start, 
         if write_forcing.lower() == 'yes':
             with open(os.path.join(Forcing_path, "Params_config.txt"), 'w') as f:
                 f.write("\n".join(map(str, params_lines)) + "\n")    
-                
+
     except Exception as e:
         print(f"Error encountered: {e}")
         raise
@@ -457,7 +457,7 @@ def write_forcing_ascii(Forcing_vars, Forcing_path, Station_forcing, run_start, 
 
 
 ################ Write daily forcing files in netcdf  ##############################
-        
+
 import os
 import numpy as np
 import pandas as pd
@@ -645,25 +645,25 @@ def merge_forcing_netcdf(Forcing_path, start_date, end_date, output_filename="FO
     Merges daily NetCDF forcing files into a single file with the correct structure.
     """
     merged_filepath = os.path.join(Forcing_path, output_filename)
-    
+
     # Generate list of daily forcing files to merge
     time_range = pd.date_range(start_date, end_date, freq="D")
     forcing_files = [os.path.join(Forcing_path, f"FORCING.nc_{date.strftime('%Y%m%d')}") for date in time_range]
     forcing_files = [f for f in forcing_files if os.path.exists(f)]
-    
+
     if not forcing_files:
         raise FileNotFoundError("No forcing files found for the specified date range.")
-    
+
     # Read first file to get metadata
     with Dataset(forcing_files[0], "r") as sample_nc:
         forcing_vars = [var for var in sample_nc.variables if var not in ["time", "Number_of_points", "FRC_TIME_STP", "LON", "LAT", "ZS", "ZREF", "UREF"]]
         static_vars = [var for var in sample_nc.variables if var in ["FRC_TIME_STP", "LON", "LAT", "ZS", "ZREF", "UREF"]]
-    
+
     # Initialize storage
     merged_data = {var: [] for var in forcing_vars}
     merged_time = []
     static_data = {}
-    
+
     for file in forcing_files:
         with Dataset(file, "r") as nc:
             merged_time.extend(nc.variables["time"][...])
@@ -672,34 +672,34 @@ def merge_forcing_netcdf(Forcing_path, start_date, end_date, output_filename="FO
             if not static_data:
                 for var in static_vars:
                     static_data[var] = nc.variables[var][...]
-    
+
     # Concatenate data along the time dimension
     for var in forcing_vars:
         print(f"Variable: {var}, Data: {merged_data[var]}")
         merged_data[var] = np.concatenate(merged_data[var], axis=0)
-    
+
     # Write merged data to new NetCDF file
     with Dataset(merged_filepath, "w", format="NETCDF4") as nc:
         nc.createDimension("time", len(merged_time))
         nc.createDimension("Number_of_points", 1)
-        
+
         # Create time variable
         time_var = nc.createVariable("time", "f8", ("time",))
         time_var.units = "seconds since 2014-01-01 00:00:00"
         time_var[:] = merged_time
-        
+
         # Create static variables
         for var, data in static_data.items():
             nc_var = nc.createVariable(var, "f4", ("Number_of_points",))
             nc_var.long_name = var.replace("_", " ")
             nc_var[:] = data
-        
+
         # Create forcing variables
         for var in forcing_vars:
             nc_var = nc.createVariable(var, "f4", ("time", "Number_of_points"))
             nc_var.long_name = var.replace("_", " ")
             nc_var[:] = merged_data[var]
-    
+
     print(f"Merged NetCDF file created: {merged_filepath}")
 '''
 
@@ -1009,7 +1009,7 @@ for ds_name, ds_info in datasets.items():
 
     for target_var, entry in variable_map_raw.items():
         src, op, val = parse_variable_entry(entry, timedelta_minutes)
-    
+
         if src is None:
             if op == "zero":
                 df_processed[target_var] = 0.0

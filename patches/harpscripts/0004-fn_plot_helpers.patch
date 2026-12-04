@@ -1,8 +1,8 @@
 diff --git a/visualization/fn_plot_helpers.R b/visualization/fn_plot_helpers.R
-index 2428bba..c3d4e5f 100644
+index 6f7a0d3..318cfc3 100644
 --- a/visualization/fn_plot_helpers.R
 +++ b/visualization/fn_plot_helpers.R
-@@ -270,12 +270,13 @@
+@@ -333,12 +333,13 @@ fn_png_name <- function(fcst_type,
                          station,
                          vlt="NA",
                          vth="NA",
@@ -18,7 +18,7 @@ index 2428bba..c3d4e5f 100644
    png_fname   <- paste0(png_fname,".png")
    if (!is.na(projectname)) {
      png_fname <- paste0(projectname,"-",png_fname)
-@@ -297,6 +298,8 @@
+@@ -360,6 +361,8 @@ fn_save_png <- function(p_c,
                          vth     = "NA",
                          map_ind = FALSE){
    
@@ -27,7 +27,7 @@ index 2428bba..c3d4e5f 100644
  
    png_fname <- fn_png_name(fcst_type,
                             score,
-@@ -308,6 +311,7 @@
+@@ -371,6 +374,7 @@ fn_save_png <- function(p_c,
                             vroption_list$station,
                             vlt = vlt,
                             vth = vth,
@@ -35,7 +35,7 @@ index 2428bba..c3d4e5f 100644
                             projectname = fxoption_list$png_projname)
    
    #if (!is.object(p_c)){
-@@ -882,7 +886,7 @@
+@@ -999,7 +1003,7 @@ fn_plot_point <- function(verif,
        }
        p_out <- p_out + ggplot2::scale_x_continuous(breaks = seq(0,720,lt_sep))
      } else if (xgroup == "valid_hour") {
@@ -43,8 +43,8 @@ index 2428bba..c3d4e5f 100644
 +      p_out <- p_out + ggplot2::scale_x_continuous(breaks = seq(0,23,1),
                                                     minor_breaks = NULL)
      } else if (xgroup == "mids") {
-       p_breaks <- vroption_list$p_breaks
-@@ -1065,7 +1069,7 @@
+       
+@@ -1207,7 +1211,7 @@ fn_plot_numcases <- function(verif,
      }
      p_out <- p_out + ggplot2::scale_x_continuous(breaks = seq(0,720,lt_sep))
    } else if (xgroup == "valid_hour") {
@@ -53,14 +53,12 @@ index 2428bba..c3d4e5f 100644
                                                   minor_breaks = NULL)
    } else if (xgroup == "mids") {
      p_breaks <- vroption_list$p_breaks
-@@ -2503,12 +2507,36 @@
-       scale_mult  <- T
+@@ -2647,11 +2651,29 @@ get_param_classes <- function(param,par_unit,score = "freq") {
        scale_round <- 0
      }
+     
++  } else if (param %in% c("H","LE","SW_IN","SW_OUT","LW_IN","LW_OUT")) {
 +
-+  } else if (param %in% c("H,LE,SW_IN,SW_OUT,LW_IN,LW_OUT")) {
-+
-+    # Assuming hPa as default
 +    if (score %in% c("bias","mean_bias")) {
 +      brks <- seq(-400,-50,50)
 +      brks <- c(brks,-25,25,-rev(brks))
@@ -70,28 +68,23 @@ index 2428bba..c3d4e5f 100644
 +      brks <- seq(0,15,1)
 +    }
 +
-+    if (par_unit %in% c("W/m2","w/m2")) {
-+      scale_fac   <- 1
-+      scale_mult  <- T
-+      scale_round <- 0
-+    } else if (par_unit %in% c("W m-2","w m-2")) {
++    if (par_unit %in% c("w/m2","w m-2")) {
 +      scale_fac   <- 1
 +      scale_mult  <- T
 +      scale_round <- 0
 +    }
 +
-     
-   } else if ((param %in% c("T2m","Td2m","Tmax","Tmin","2t","t2m","skt")) || 
+   } else if ((param %in% c("T2m","Td2m","Tmax","Tmin","2t","2d","t2m","skt")) || 
               (grepl("T2m",param,fixed=TRUE)) || 
               (gsub('[0-9]+$','',param) == "T") ||
               (gsub('[0-9]+$','',param) == "Td") || 
 -             (gsub('[0-9]+$','',param) == "t")) {
 +             (gsub('[0-9]+$','',param) == "t") ||
-+              grepl("^TS", param)) {
++             grepl("^TS", param)) {
      
      # Assuming degC as default
      if (score %in% c("bias","mean_bias")) {
-@@ -2520,11 +2548,11 @@
+@@ -2663,11 +2685,11 @@ get_param_classes <- function(param,par_unit,score = "freq") {
        brks <- seq(0,10,1)
      }
      
@@ -105,18 +98,17 @@ index 2428bba..c3d4e5f 100644
        # Only need to scale for freq plots
        if (score == "freq") {
          scale_fac   <- 273.15
-@@ -2537,7 +2565,9 @@
-       }
-     }
+@@ -2682,7 +2704,8 @@ get_param_classes <- function(param,par_unit,score = "freq") {
      
--  } else if ((param %in% c("Q2m")) || (gsub('[0-9]+$','',param) == "Q")) {
-+} else if ((param %in% c("Q2m")) ||
-+           (gsub('[0-9]+$', '', param) == "Q") ||
-+           grepl("^SWC", param)) {
+   } else if ((param %in% c("Q2m","q")) || 
+              (gsub('[0-9]+$','',param) == "Q") || 
+-             (gsub('[0-9]+$','',param) == "q")) {
++             (gsub('[0-9]+$','',param) == "q") ||
++             grepl("^SWC", param)) {
      
      # Assuming g/kg as default
      if (score %in% c("bias","mean_bias")) {
-@@ -2553,7 +2583,7 @@
+@@ -2698,7 +2721,7 @@ get_param_classes <- function(param,par_unit,score = "freq") {
        scale_fac   <- 1
        scale_mult  <- T
        scale_round <- 0
@@ -125,7 +117,7 @@ index 2428bba..c3d4e5f 100644
        scale_fac   <- 1/1000
        scale_mult  <- T
        scale_round <- 4
-@@ -2925,8 +2955,20 @@
+@@ -3145,8 +3168,21 @@ fn_most_distinct_color <- function(in_colors,n=51) {
  
  fn_gen_model_colors <- function(in_names,
                                  cmap,
@@ -137,6 +129,7 @@ index 2428bba..c3d4e5f 100644
 +    if (length(custom_colors) < length(in_names)) {
 +      stop("custom_colors must include at least as many entries as in_names")
 +    }
++    custom_colors <- custom_colors[seq_along(in_names)]
 +    if (withobs) {
 +      custom_colors <- c(custom_colors, "#4F4F4F")
 +    }

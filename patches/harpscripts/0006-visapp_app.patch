@@ -1,8 +1,8 @@
 diff --git a/visualization/visapp/app.R b/visualization/visapp/app.R
-index cd6608c..e1f2a3b 100644
+index 026afab..aca29b7 100644
 --- a/visualization/visapp/app.R
 +++ b/visualization/visapp/app.R
-@@ -624,22 +624,25 @@
+@@ -692,22 +692,25 @@ ui <- shiny::tags$html(
                          ),
                          mainPanel(fluidRow(
                            column(2,
@@ -36,7 +36,7 @@ index cd6608c..e1f2a3b 100644
                          ) # Fluid Row
                          ) # MainPanel
                        ) # Sidebar layout
-@@ -698,6 +701,7 @@
+@@ -766,6 +769,7 @@ ui <- shiny::tags$html(
  #================================================#
  
  server <- function(input, output, session) {
@@ -44,7 +44,7 @@ index cd6608c..e1f2a3b 100644
    
    observe({
      
-@@ -1291,7 +1295,7 @@
+@@ -1359,7 +1363,7 @@ server <- function(input, output, session) {
      }
    })
    output$validselect <- shiny::renderUI({
@@ -53,7 +53,7 @@ index cd6608c..e1f2a3b 100644
                         choices = "Waiting...")
    })
    
-@@ -1383,7 +1387,7 @@
+@@ -1451,7 +1455,7 @@ server <- function(input, output, session) {
      }
    })
    output$thresholdselect <- shiny::renderUI({
@@ -62,7 +62,7 @@ index cd6608c..e1f2a3b 100644
                         choices = "Waiting...")
    })
    
-@@ -1441,6 +1445,108 @@
+@@ -1509,6 +1513,108 @@ server <- function(input, output, session) {
    
    
    # Now load the static image output
@@ -171,7 +171,7 @@ index cd6608c..e1f2a3b 100644
    output$pngImage <- renderImage({
      
      # Read image width and height according to display
-@@ -1454,6 +1560,7 @@
+@@ -1522,6 +1628,7 @@ server <- function(input, output, session) {
      req(input$inittime)
      req(input$dates)
      req(input$station)
@@ -179,7 +179,7 @@ index cd6608c..e1f2a3b 100644
      req(data_dirname())
      
      # Fixed dimensions
-@@ -1491,9 +1598,11 @@
+@@ -1559,9 +1666,11 @@ server <- function(input, output, session) {
        mty <- "det"
      }
      
