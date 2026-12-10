@@ -16,6 +16,11 @@ OSVAS_steps:
   Expnames:                         # List of experiment names to run. For each one, a namelist
     - MEBREFOL                      # is expected at $OSVAS/namelists/$STATION_NAME/OPTIONS.nam_$EXPNAME
     - DIFMEB
+  Expnames_external:                # Optional 2D offline runs produced outside OSVAS; extracted in Step 4
+    - name: DEODE_OFFLINE
+      path: /path/to/deode/archive/2026/08/an* # NetCDF directory or file pattern
+      param_list: /path/to/param_dict_2doffline.json
+      station_list: /path/to/station_list.csv # Optional; defaults to sqlites/station_list_SURFEX.csv
   Surfex_steps:                     # SURFEX steps to execute in order
     - pgd
     - PREP
