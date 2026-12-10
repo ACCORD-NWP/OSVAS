@@ -387,16 +387,36 @@ for station_name in stations_to_process:
             station_list = resolve_external_path(
                 external_exp.get('station_list', default_station_list)
             )
-            cmd = [
-                'python3', 'nc2sqlite.py',
-                '-p', str(resolve_external_path(external_exp['param_list'])),
-                '-sl', str(station_list),
-                '-o', f"{os.environ['OSVAS']}/sqlites/FCTABLES/{os.environ['STATION_NAME']}/",
-                '-m', external_exp['name'],
-                str(resolve_external_path(external_exp['path']))
-            ]
-            if common_fctable:
-                cmd.insert(-1, '--common_fctable')
+            param_list = str(resolve_external_path(external_exp['param_list']))
+            input_path = str(resolve_external_path(external_exp['path']))
+            if 'gribfilename_wildcards' in external_exp:
+                grib_pattern = os.path.join(input_path, external_exp['gribfilename_wildcards'])
+                output_path = os.path.join(
+                    os.environ['OSVAS'], 'sqlites', 'FCTABLES',
+                    'common_fctables' if common_fctable else os.environ['STATION_NAME']
+                )
+                cmd = [
+                    'python3', '-m', 'grib2sqlite',
+                    '-p', param_list,
+                    '-s', str(station_list),
+                    '-o', output_path,
+                    '-m', external_exp['name'],
+                    '-d', str(external_exp.get('debug_level', 2)),
+                    grib_pattern
+                ]
+            else:
+                cmd = [
+                    'python3', 'nc2sqlite.py',
+                    '-p', param_list,
+                    '-sl', str(station_list),
+                    '-o', f"{os.environ['OSVAS']}/sqlites/FCTABLES/{os.environ['STATION_NAME']}/",
+                    '-m', external_exp['name'],
+                ]
+                if external_exp.get('filename_wildcards'):
+                    cmd.extend(['--filename_wildcards', external_exp['filename_wildcards']])
+                cmd.append(input_path)
+                if common_fctable:
+                    cmd.insert(-1, '--common_fctable')
             subprocess.run(cmd, cwd=f"{os.environ['OSVAS']}/scripts/nc2sqlite/", check=True)
     else:
         print("⏩ Skipping Step 4: Extract model SQLITEs")

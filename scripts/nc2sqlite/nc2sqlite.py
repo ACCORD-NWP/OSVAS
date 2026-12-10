@@ -80,6 +80,7 @@ def parse_args():
     parser.add_argument("-o", "--output", required=True, help="Output base directory")
     parser.add_argument("-m", "--experiment_name", required=True, help="Experiment name")
     parser.add_argument("--common_fctable", action="store_true", default=False, help="Use common fctable directory (sqlites/model_data/common_fctables/) instead of station-specific")
+    parser.add_argument("--filename_wildcards", help="Optional filename pattern applied within each input path, e.g. 'an*'.")
     parser.add_argument("ncdir", nargs='+',
                         help="Directory containing NetCDF files, one or more explicit "
                              "file paths, and/or glob patterns. Accepts multiple values "
@@ -982,7 +983,11 @@ def main():
     # recursively for *.nc), a glob pattern, or an explicit file path.
     # args.ncdir has nargs='+' so a shell-expanded wildcard that matches
     # several files is accepted directly.
-    for nc_input in args.ncdir:
+    nc_inputs = args.ncdir
+    if args.filename_wildcards:
+        nc_inputs = [os.path.join(nc_input, args.filename_wildcards) for nc_input in nc_inputs]
+
+    for nc_input in nc_inputs:
         n_before = len(nc_files)
         has_wildcard = any(ch in nc_input for ch in ["*", "?", "["])
 
