@@ -2,21 +2,14 @@ diff --git a/visualization/fn_plot_point_verif.R b/visualization/fn_plot_point_v
 index e51f29a..bf0d26d 100644
 --- a/visualization/fn_plot_point_verif.R
 +++ b/visualization/fn_plot_point_verif.R
-@@ -28,7 +28,9 @@ fn_plot_point_verif <- function(harp_verif_input,
-                                      ava_ref = NULL,
-                                      ava_metric = NULL,
-                                      plot_num_obs = FALSE,
+@@ -35,3 +35,5 @@
 -                                     fcst = NULL){
 +                                     fcst = NULL,
 +                                     month = "All",
 +                                     custom_colors = NULL){
   
    #=================================================#
-   # INITIAL CHECKS
-@@ -376,7 +378,11 @@ fn_plot_point_verif <- function(harp_verif_input,
-   # Define the colour scheme used in line plots 
-   # If cmap is a named list, then it comes from a mc_file. If not, then
-   # use the standard (old) method
+@@ -401,3 +401,7 @@
 -  if (is.null(names(cmap))) {
 +  if (!is.null(custom_colors)) {
 +    mcolors <- fn_gen_model_colors(model_names,
@@ -25,18 +18,11 @@ index e51f29a..bf0d26d 100644
 +  } else if (is.null(names(cmap))) {
      mcolors     <- fn_gen_model_colors(model_names,cmap)
    } else {
-     mcolors     <- fn_populate_model_colors(model_names,cmap)
-@@ -445,6 +451,7 @@ fn_plot_point_verif <- function(harp_verif_input,
-                         "score_sep"    = score_sep, 
-                         "comp_val"     = attributes(verif)$comp_val,
+@@ -469,2 +475,3 @@
                          "thr_brks"     = attributes(verif)$thr_brks,
 +                        "month"        = month,
                          "clim_name"    = clim_name,
-                         "ava_ref"      = ava_ref,
-                         "ava_metric"   = ava_metric)
-@@ -714,9 +721,9 @@ fn_plot_point_verif <- function(harp_verif_input,
-             num_stations <- ns_val
-           }
+@@ -739,5 +746,5 @@
            if (numbers_only(station)) {
 -            subtitle_str <- paste0("Station ",station," (",num_stations,") : ",cy_str)
 +            subtitle_str <- paste0("Month: ",month,", ","Station ",station," (",num_stations,") : ",cy_str)
@@ -44,5 +30,3 @@ index e51f29a..bf0d26d 100644
 -            subtitle_str <- paste0(station," stations (",num_stations,") : ",cy_str)
 +            subtitle_str <- paste0("Month: ",month,", ",station," stations (",num_stations,") : ",cy_str)
            }
-           # Add in lead times used for valid_dttm
-           if ((xgroup %in% c("valid_dttm","valid_ymd")) & (!is.null(alta))) {

@@ -2,65 +2,41 @@ diff --git a/verification/point_verif.R b/verification/point_verif.R
 index 75f6020..63b37e5 100755
 --- a/verification/point_verif.R
 +++ b/verification/point_verif.R
-@@ -264,6 +264,7 @@ save_sidrds     <- check_config_input(CONFIG,"post","save_sidrds",default=F)
- mc_file         <- check_config_input(CONFIG,"post","mc_file",default=NULL)
- cmap            <- check_config_input(CONFIG,"post","cmap",default="Set2")
+@@ -271,2 +271,3 @@
  cmap_hex        <- check_config_input(CONFIG,"post","cmap_hex",default="magma")
 +custom_colors   <- check_config_input(CONFIG,"post","custom_colors",default=NULL)
  map_cbar_d      <- check_config_input(CONFIG,"post","map_cbar_d",default=F)
- create_scrd     <- check_config_input(CONFIG,"scorecards","create_scrd",default=F)
- 
-@@ -381,7 +382,7 @@ if (params_list == "ALL") {
- # and do not run threshold verif over all lead times.
+@@ -390,4 +390,4 @@
  if (!is.null(lt_batch_size)) {
    grps_surface_default   <- harpCore::make_verif_groups(c("lead_time"),
 -                                                        c("fcst_cycle","station_group"))
 +                                                        c("fcst_cycle","station_group","month"))
    grps_UA_default        <- harpCore::make_verif_groups(c("lead_time"),
-                                                         c("fcst_cycle","station_group"))
-   grps_SID_default       <- NULL
-@@ -397,7 +398,7 @@ if (!is.null(lt_batch_size)) {
-   message("===== END OF WARNING FOR lead_time_batch_size =====")
- } else {
-   grps_surface_default   <- harpCore::make_verif_groups(c("lead_time",
--                       "valid_hour","valid_dttm"),c("fcst_cycle","station_group"))
-+                       "valid_hour","valid_dttm"),c("fcst_cycle","station_group","month"))
-   grps_UA_default        <- harpCore::make_verif_groups(c("lead_time",
-                        "valid_hour"),c("fcst_cycle","station_group"))
-   grps_SID_default       <- list("SID",c("SID","valid_hour"))
-@@ -1110,6 +1111,8 @@ run_verif <- function(prm_info, prm_name) {
-   fcst <- harpCore::expand_date(fcst,valid_dttm)
+@@ -413,2 +413,2 @@
+-  grps_surface_default   <- harpCore::make_verif_groups(sfc_time_vars,c("fcst_cycle","station_group"))
++  grps_surface_default   <- harpCore::make_verif_groups(sfc_time_vars,c("fcst_cycle","station_group","month"))
+   grps_UA_default        <- harpCore::make_verif_groups(ua_time_vars,c("fcst_cycle","station_group"))
+@@ -1122,3 +1122,5 @@
    fcst <- harpPoint::mutate_list(fcst,
                                   valid_hour = sprintf("%02d",valid_hour))
 +  fcst <- harpPoint::mutate_list(fcst,
 +                                 month = sprintf("%02d",valid_month))
    if (valid_dttm_col == "valid_ymd" ){
-     fcst <- harpPoint::mutate_list(fcst,
-                                    valid_ymd = as.Date(valid_dttm))
-@@ -1495,6 +1498,7 @@ run_verif <- function(prm_info, prm_name) {
+@@ -1508,4 +1510,5 @@
                                rolling_verif = rolling_verif,
                                cmap          = cmap,
                                cmap_hex      = cmap_hex,
 +                              custom_colors = custom_colors,
                                lt_split      = lt_split,
-                               fsd           = fsd,
-                               fed           = fed,
-@@ -1527,13 +1531,35 @@ run_verif <- function(prm_info, prm_name) {
-     
-     st_plot <- Sys.time()
-     if (create_png) {
--      
--      fn_plot_point_verif(verif_toplot,
-+
-+      # Helper to filter a harp_list by month value, preserving attributes.
-+      # The threshold element ([[2]]) is never filtered — fn_split_thr crashes if it is empty.
+@@ -1537,2 +1540,20 @@
+-      fn_plot_point_verif(df_to_plot,
 +      filter_by_month <- function(vt, mm) {
 +        result <- vector("list", length(vt))
 +        names(result) <- names(vt)
 +        for (i in seq_along(vt)) {
 +          df <- vt[[i]]
 +          if (i == 2) {
-+            result[[i]] <- df  # Always pass threshold scores unchanged
++            result[[i]] <- df
 +          } else if (is.data.frame(df) && "month" %in% names(df)) {
 +            result[[i]] <- dplyr::filter(df, month == mm)
 +          } else {
@@ -71,34 +47,26 @@ index 75f6020..63b37e5 100755
 +        result
 +      }
 +
-+      # All-period PNGs: filter summary scores to month=="All", month="All" in filename
-+      verif_toplot_all <- filter_by_month(verif_toplot, "All")
-+      fn_plot_point_verif(verif_toplot_all,
++      df_to_plot_all <- filter_by_month(df_to_plot, "All")
++      fn_plot_point_verif(df_to_plot_all,
                                 plot_output,
-                                valid_dttm_col = valid_dttm_col,
-                                png_projname  = png_projname,
+@@ -1541,3 +1564,4 @@
                                 rolling_verif = rolling_verif,
                                 cmap          = cmap,
 +                               custom_colors = custom_colors,
                                 map_cbar_d    = map_cbar_d,
-                                fsd           = fsd,
-                                fed           = fed,
-@@ -1541,7 +1567,35 @@ run_verif <- function(prm_info, prm_name) {
-                                use_parallel  = use_parallel,
-                                clim_name     = climatology_name_local,
-                                plot_num_obs  = TRUE,
+@@ -1558,2 +1582,32 @@
 -                               fcst          = fcst)
 +                               fcst          = fcst,
 +                               month         = "All")
 +
-+      # Per-month PNGs: same output directory, month encoded in filename
-+      if ("month" %in% names(verif_toplot[[1]])) {
-+        months_avail <- sort(unique(verif_toplot[[1]][["month"]]))
++      if ("month" %in% names(df_to_plot[[1]])) {
++        months_avail <- sort(unique(df_to_plot[[1]][["month"]]))
 +        months_avail <- months_avail[months_avail != "All"]
 +        for (mm in months_avail) {
-+          verif_toplot_mm <- filter_by_month(verif_toplot, mm)
-+          if (nrow(verif_toplot_mm[[1]]) == 0) next
-+          fn_plot_point_verif(verif_toplot_mm,
++          df_to_plot_mm <- filter_by_month(df_to_plot, mm)
++          if (nrow(df_to_plot_mm[[1]]) == 0) next
++          fn_plot_point_verif(df_to_plot_mm,
 +                                   plot_output,
 +                                   valid_dttm_col = valid_dttm_col,
 +                                   png_projname  = png_projname,
@@ -112,19 +80,18 @@ index 75f6020..63b37e5 100755
 +                                   use_parallel  = use_parallel,
 +                                   clim_name     = climatology_name_local,
 +                                   plot_num_obs  = TRUE,
++                                   min_thr_cases = min_thr_cases,
++                                   min_ua_lt_cases = min_ua_lt_cases,
++                                   quant_range   = quant_range,
 +                                   fcst          = fcst,
 +                                   month         = mm)
 +        }
 +      }
 +
        if ((is.na(vertical_coordinate)) & (!is.null(verif_sid))) {
-         fn_plot_point_verif(verif_sid,
-                                  plot_output,
-@@ -1549,6 +1603,7 @@ run_verif <- function(prm_info, prm_name) {
-                                  png_projname  = png_projname,
+@@ -1549,4 +1609,5 @@
                                   rolling_verif = rolling_verif,
                                   cmap          = cmap,
 +                                 custom_colors = custom_colors,
                                   map_cbar_d    = map_cbar_d,
                                   fsd           = fsd,
-                                  fed           = fed,
