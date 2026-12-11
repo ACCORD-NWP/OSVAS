@@ -801,7 +801,7 @@ def interp_to_model_grid(obs_depths, obs_values, model_depths):
     order = np.argsort(obs_z)
     obs_z = obs_z[order]
     obs_v = obs_v[order]
-    
+
     return np.interp(mod_z, obs_z, obs_v,
                      left=obs_v[0], right=obs_v[-1])
 
@@ -1093,7 +1093,7 @@ def fetch_knmi_data(endpoint, start_date, end_date, api_key):
         "begin": filenames[0],
         "end": filenames[-1],
     }
-    
+
     # Fetch file list
     file_list = []
     truncated = True
@@ -1105,7 +1105,7 @@ def fetch_knmi_data(endpoint, start_date, end_date, api_key):
         truncated = result_json.get("isTruncated", False)
         if truncated:
             payload["nextPageToken"] = result_json["nextPageToken"]
-    
+
     # Download and process files
     files = []
     for filename in filenames:
@@ -1120,19 +1120,19 @@ def fetch_knmi_data(endpoint, start_date, end_date, api_key):
             files.append(ds)
         else:
             print(f"⚠️ {filename} not found in KNMI service; data for this month will be omitted.")
-    
+
     if not files:
         raise RuntimeError("No KNMI data files were available for the requested date range.")
-    
+
     ds_values = xr.concat(files, dim="time", data_vars="minimal").sortby("time")
-    
+
     # Handle extra dimensions
     extra_dims = [d for d in ds_values.dims if d != "time"]
     for dim in extra_dims:
         coords = ds_values[dim].values
         print(f"  Dimension '{dim}' has values: {coords}")
         ds_values = ds_values.isel({dim: 0})
-    
+
     # Filter time range
     start_slice = start_date.tz_localize(None) if start_date.tz is not None else start_date
     end_slice = end_date.tz_localize(None) if end_date.tz is not None else end_date
@@ -1356,7 +1356,7 @@ def enforce_seb_closure(df,
     H/LE values for closure modes 1-4 and preserving the original values in
     H_uncor/LE_uncor.
 
-    
+
     Parameters
     ----------
     df : pd.DataFrame
@@ -1370,7 +1370,7 @@ def enforce_seb_closure(df,
            BR = (H + S_T + S_veg) / (LE + S_q)
     timestamp_col : str
         Column name holding timestamps (datetime or epoch seconds). Used only for closure==2.
-        
+
     Returns
     -------
     df_out : pd.DataFrame (copy of input with added columns)
@@ -1395,7 +1395,7 @@ def enforce_seb_closure(df,
         return df_out
 
     df_out = df.copy()
-    
+
     # Ensure timestamps
     if timestamp_col in df_out.columns:
         tseries = _to_datetime_series(df_out[timestamp_col])
@@ -1603,13 +1603,13 @@ CONFIG_PATH = f"config_files/Stations/{Station_name}/{Station_name}.yml"
 
 with open(CONFIG_PATH, "r") as f:
     config = yaml.safe_load(f)
- 
+
 station_info = config["Station_metadata"]
 validation_data = config["Validation_data"] 
 forcing_data = config["Forcing_data"] 
 
 common_obstable = validation_data.get("common_obstable", False)
- 
+
 start_date = pd.to_datetime(forcing_data["run_start"], utc=True)
 end_date = pd.to_datetime(forcing_data["run_end"], utc=True)
 # Use this instead of validation period
@@ -1628,7 +1628,7 @@ if station_type == "ICOS":
     cookie_token = open(cookie_path, "r").readline().strip()
     meta, data = bootstrap.fromCookieToken(cookie_token)
     cpauth.init_by(data.auth)
-    
+
 # Test authentication
     obj_flux = 'https://meta.icos-cp.eu/objects/dDlpnhS3XKyZjB22MUzP_nAm'
     dobj_flux = Dobj(obj_flux).data
@@ -1646,7 +1646,7 @@ else:
 ##### OSVAS ###################################################################
 ##### ( OFFLINE SURFEX VALIDATION SYSTEM)######################################
 ### STEP 2.3: Main loop over datasets, abort if no data in range ##############
- 
+
 dfs = []
 timedeltas = []
 units_map = {}  # <-- Dict that will be filled with var/units pairs from all datasets
@@ -1678,7 +1678,7 @@ for ds_name, ds_info in datasets.items():
 
         df_raw = df_raw.rename(columns={"time": "TIMESTAMP"})
         df_raw["valid_dttm"] = df_raw["TIMESTAMP"].dt.tz_localize(None)
- 
+
 # Ensure timezone compatibility for filtering
         start_date_cmp = pd.Timestamp(start_date).tz_localize(None) if start_date.tz is not None else start_date
         end_date_cmp = pd.Timestamp(end_date).tz_localize(None) if end_date.tz is not None else end_date
@@ -1749,7 +1749,7 @@ print("Units of derived variables:",
 ###### OSVAS ############################################################################
 ##### ( OFFLINE SURFEX VALIDATION SYSTEM)###############################################
 ### STEP 2.5: Convert to Unix timestamp in seconds and save dataframe to SQLite#########
- 
+
 import sqlite3
 import os
 import pandas as pd
@@ -1975,7 +1975,7 @@ if initialization_data and init_output_dir is not None and df_init_merged is not
             temp_xr, profile_times, XSOILGRID, coef
         )
 
-        
+
         # ── Blend observations for shallow XSOILGRID levels with fitted curve for deeper levels
         obs_times = pd.to_datetime(temp_xr.time.values)
         if obs_times.tz is None:
@@ -2119,7 +2119,7 @@ if initialization_data and init_output_dir is not None and df_init_merged is not
                 if len(swc_cols_val) != len(swc_cols):
                     missing = [c for c in swc_cols if c not in df_merged.columns]
                     print(f"  ℹ️  Ignoring missing SWC columns for validation profile: {missing}")
-                
+
                 # --- Compute TSi values for all validation times ---
                 if ts_cols_val:
                     profile_times = df_merged["valid_dttm"].values
@@ -2186,7 +2186,6 @@ else:
 
 
 # In[ ]:
-
 
 
 

@@ -3,8 +3,9 @@ verif:
   - OSVAS_HARP_MSIB
   fcst_model:
   - MEBREFOL
-  lead_time: seq(0,24,1)
-  lead_time_UA: NULL
+  lead_time: seq(0,24,3)
+  lead_time_param: NULL
+  lead_time_batch_size: NULL
   by_step: "24h"
   fcst_type: "det"                          # det or eps
   domains:                                  # what domains to verify ("All" will use all stations available)
@@ -31,17 +32,29 @@ verif:
   ua_restrict_vh: TRUE                      # For upper air variables, restict forecast-observation data to valid hours 00, 06, 12, 18Z. 
   force_valid_thr: FALSE                    # Set to TRUE if you really want threshold scores over valid times/hours
   lt_split: FALSE                           # Split some auxiliary scores (e.g. scatterplots, freq hist) between short (<=24), long (>24), and all leadtimes 
+  skip_qc: FALSE                            # Skip all quality control checks
   fcst_path:
   - /home/pn56/OSVASgh/sqlites/model_data/
+  fcst_template:                             # FCTABLE template, generally should conform to "fctable". Follows same logic as members/lags
+    - "fctable"
+  fcst_format: "fctable"
   obs_path:
   - /home/pn56/OSVASgh/sqlites/validation_data/Majadas_del_tietar/
+  obs_template: "obstable"
+  obs_format: "obstable"
   verif_path:
   - /home/pn56/OSVASgh/RUNS/Majadas_del_tietar/HARPVERIF/
 post:
   plot_output:
   - /home/pn56/OSVASgh/RUNS/Majadas_del_tietar/HARPVERIF/
   create_png: true
-  cmap: trubetskoy
+  use_parallel: FALSE                       # Flag to turn on parallel image generation
+  use_parallel_c: 4                         # If use_parallel=TRUE, how many cores to use for image generation
+  save_vofp: TRUE                           # Save the verification object used for plotting pngs (over station groups)
+  save_sidrds: FALSE                        # Save the verification object used for individual SID scores (i.e. maps)
+  mc_file: "example.R"                      # Assign model colours according to this file. Must exist in visualisation/model_colours. Set to NULL to use "cmap" instead.
+  cmap: "trubetskoy"                        # A palette from RColorBrewer or trubetskoy (in pals). Defaults to Set2. Not used if "model_colours" is set.
+
   cmap_hex: "magma"                         # Colour pallete for scatterplots (one of "paired", "magma", "viridis", or a scico pallette). Defaults to magma
   custom_colors:                            # null Optional custom line colours for verification plots, e.g. ["#1f77b4", "#ff7f0e", "#2ca02c"]
     - "#8cf36b"

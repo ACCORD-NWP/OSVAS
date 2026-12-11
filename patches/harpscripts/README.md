@@ -8,6 +8,9 @@ From the repository root:
 bash patches/harpscripts/apply_harpscripts_patches.sh
 ```
 
-This script changes into `HARPSCRIPTS` and applies the six patch files in order.
+The script changes into `HARPSCRIPTS`, checks that every patch applies, then applies
+the patch files in order. Run it against a clean checkout to avoid mixing in local
+changes.
 
-If the patches fail because the repository is already modified, reset or reclone `HARPSCRIPTS` before running.
+If a check fails, no patches have been applied; restore or reclone `HARPSCRIPTS`
+before retrying.

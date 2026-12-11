@@ -108,6 +108,7 @@ for station_name in stations_to_process:
     run_harp = config['OSVAS_steps'].get('Run_HARP', False)
     display_harp = config['OSVAS_steps'].get('Display_HARP', False)
     expnames = config['OSVAS_steps'].get('Expnames', [])
+    external_expnames = config['OSVAS_steps'].get('Expnames_external', [])
 
     # Read initialization flags
     init_cfg = config.get('Initialization_data', {})
@@ -375,6 +376,49 @@ for station_name in stations_to_process:
             ]
             if common_fctable:
                 cmd.insert(-1, '--common_fctable')
+            print(cmd)
+            subprocess.run(cmd, cwd=f"{os.environ['OSVAS']}/scripts/nc2sqlite/", check=True)
+        osvas_root = Path(os.environ['OSVAS'])
+        default_station_list = osvas_root / 'sqlites' / 'station_list_SURFEX.csv'
+        for external_exp in external_expnames:
+            def resolve_external_path(value):
+                path = Path(value).expanduser()
+                return path if path.is_absolute() else osvas_root / path
+
+            station_list = resolve_external_path(
+                external_exp.get('station_list', default_station_list)
+            )
+            param_list = str(resolve_external_path(external_exp['param_list']))
+            input_path = str(resolve_external_path(external_exp['path']))
+            if 'gribfilename_wildcards' in external_exp:
+                grib_pattern = os.path.join(input_path, external_exp['gribfilename_wildcards'])
+                output_path = os.path.join(
+                    os.environ['OSVAS'], 'sqlites', 'FCTABLES',
+                    'common_fctables' if common_fctable else os.environ['STATION_NAME']
+                )
+                cmd = [
+                    'python3', '-m', 'grib2sqlite',
+                    '-p', param_list,
+                    '-s', str(station_list),
+                    '-o', output_path,
+                    '-m', external_exp['name'],
+                    '-d', str(external_exp.get('debug_level', 2)),
+                    grib_pattern
+                ]
+            else:
+                cmd = [
+                    'python3', 'nc2sqlite.py',
+                    '-p', param_list,
+                    '-sl', str(station_list),
+                    '-o', f"{os.environ['OSVAS']}/sqlites/FCTABLES/{os.environ['STATION_NAME']}/",
+                    '-m', external_exp['name'],
+                ]
+                if external_exp.get('filename_wildcards'):
+                    cmd.extend(['--filename_wildcards', external_exp['filename_wildcards']])
+                cmd.append(input_path)
+                if common_fctable:
+                    cmd.insert(-1, '--common_fctable')
+            print(cmd)
             subprocess.run(cmd, cwd=f"{os.environ['OSVAS']}/scripts/nc2sqlite/", check=True)
     else:
         print("⏩ Skipping Step 4: Extract model SQLITEs")
@@ -390,7 +434,7 @@ for station_name in stations_to_process:
             harp_yaml = yaml.safe_load(f)
         
         harp_yaml['verif']['project_name'] = [f"OSVAS_{os.environ['STATION_NAME']}"]
-        harp_yaml['verif']['fcst_model'] = expnames
+        harp_yaml['verif']['fcst_model'] = expnames + [exp['name'] for exp in external_expnames]
         common_fctable = config['Validation_data'].get('common_fctable', False)
         fctable_path = 'common_fctables' if common_fctable else os.environ['STATION_NAME']
         harp_yaml['verif']['fcst_path'] = [f"{os.environ['OSVAS']}/sqlites/FCTABLES/{fctable_path}/"]

@@ -1,15 +1,15 @@
 diff --git a/config_files/config_det_example.yml b/config_files/config_det_example.yml
-index 45d134f..4bf2385 100755
+index 6707459..6bfe79b 100755
 --- a/config_files/config_det_example.yml
 +++ b/config_files/config_det_example.yml
-@@ -74,6 +74,11 @@ post:
-   save_sidrds: FALSE                        # Save the verification object used for individual SID scores (i.e. maps)
-   cmap: "trubetskoy"                        # A palette from RColorBrewer or trubetskoy (in pals). Defaults to Set2
+@@ -84,6 +84,11 @@ post:
+   mc_file: "example.R"                      # Assign model colours according to this file. Must exist in visualisation/model_colours. Set to NULL to use "cmap" instead.
+   cmap: "trubetskoy"                        # A palette from RColorBrewer or trubetskoy (in pals). Defaults to Set2. Not used if "model_colours" is set.
    cmap_hex: "magma"                         # Colour pallete for scatterplots (one of "paired", "magma", "viridis", or a scico pallette). Defaults to magma
-+  custom_colors:                            # null Optional custom line colours for verification plots, e.g. ["#1f77b4", "#ff7f0e", "#2ca02c"]
++  custom_colors:                            # Optional custom line colours, in model order
 +    - "#FFCB4D"
 +    - "#714C00"
-+    - "#98DAF"
++    - "#98DAFA"
 +    - "#00588D"
    map_cbar_d: FALSE                         # Use discrete breaks instead of a continuous colourbar for the station map plots
  scorecards:

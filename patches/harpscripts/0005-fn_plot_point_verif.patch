@@ -1,35 +1,40 @@
 diff --git a/visualization/fn_plot_point_verif.R b/visualization/fn_plot_point_verif.R
-index 4ea9a8f..d5e6f7a 100644
+index e51f29a..bf0d26d 100644
 --- a/visualization/fn_plot_point_verif.R
 +++ b/visualization/fn_plot_point_verif.R
-@@ -26,7 +26,8 @@
-                                      cyc_summary = c("00","12","All"),
-                                      clim_name = NULL,
+@@ -28,7 +28,9 @@ fn_plot_point_verif <- function(harp_verif_input,
+                                      ava_ref = NULL,
+                                      ava_metric = NULL,
                                       plot_num_obs = FALSE,
 -                                     fcst = NULL){
 +                                     fcst = NULL,
-+                                     month = "All"){
++                                     month = "All",
++                                     custom_colors = NULL){
   
    #=================================================#
    # INITIAL CHECKS
-@@ -367,7 +368,7 @@
-   }
-   
-   # Define the colour scheme used in line plots
--  mcolors <- fn_gen_model_colors(model_names,cmap)
-+  mcolors <- fn_gen_model_colors(model_names,cmap,custom_colors = custom_colors)
-   
-   # Line stylces
-   line_styles <- c("solid","dashed","dotted","dotdash")
-@@ -432,6 +433,7 @@
+@@ -376,7 +378,11 @@ fn_plot_point_verif <- function(harp_verif_input,
+   # Define the colour scheme used in line plots 
+   # If cmap is a named list, then it comes from a mc_file. If not, then
+   # use the standard (old) method
+-  if (is.null(names(cmap))) {
++  if (!is.null(custom_colors)) {
++    mcolors <- fn_gen_model_colors(model_names,
++                                   cmap,
++                                   custom_colors = custom_colors)
++  } else if (is.null(names(cmap))) {
+     mcolors     <- fn_gen_model_colors(model_names,cmap)
+   } else {
+     mcolors     <- fn_populate_model_colors(model_names,cmap)
+@@ -445,6 +451,7 @@ fn_plot_point_verif <- function(harp_verif_input,
                          "score_sep"    = score_sep, 
                          "comp_val"     = attributes(verif)$comp_val,
                          "thr_brks"     = attributes(verif)$thr_brks,
 +                        "month"        = month,
-                         "clim_name"    = clim_name)
-   
-   #=====================================================#
-@@ -692,9 +694,9 @@
+                         "clim_name"    = clim_name,
+                         "ava_ref"      = ava_ref,
+                         "ava_metric"   = ava_metric)
+@@ -714,9 +721,9 @@ fn_plot_point_verif <- function(harp_verif_input,
              num_stations <- ns_val
            }
            if (numbers_only(station)) {
